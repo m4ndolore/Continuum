@@ -4,6 +4,32 @@ All notable changes to Continuum are recorded here. Marketing version
 is `MARKETING_VERSION` in `apple/project.yml`; build number is
 `CURRENT_PROJECT_VERSION` in the same file (source of truth for the DMG).
 
+## [0.42.4 build 251] - 2026-06-15 - Code workbench polish: instant New Session + activity-cable/transcript/sidebar fixes
+
+A polish-and-fix release for the Code workbench.
+
+### Changed
+
+- **Instant New Session:** the sheet spawns optimistically for every agent, so
+  the row is ready immediately instead of waiting on provisioning. (#517)
+- **Chat attachments** render as file chips instead of raw paths. (#518)
+- **"Jump to latest"** restyled as a round chevron FAB. (#516)
+- Removed the pill background behind the composer context-usage ring. (#520)
+
+### Fixed
+
+- **Activity cable** stays lit for exactly the live turn: trailing usage/diff no
+  longer leaves it stuck on, and a row mounting before its stream resolves now
+  catches up. (#519, #523)
+- **Model-chip switch after a quick spawn** converges the running agent to the
+  picked chip instead of losing the provisioning race. (#522)
+- **Idle worktree rows** keep their session name (not only while active). (#521)
+- **Stuck "Sending…" bubbles** clear; the per-turn Preview chip only shows when a
+  preview target exists. (#524)
+- **Code sidebar branches** stay visible across running→done transitions; only
+  archiving removes a row. (#525)
+- **Transcript rollover flicker** (blank/stale frame on file rotation) gone. (#526)
+
 ## [0.42.3 build 250] - 2026-06-14 - Cross-vendor model switch fix + spawn-button UX + updater fix
 
 ### Fixed
