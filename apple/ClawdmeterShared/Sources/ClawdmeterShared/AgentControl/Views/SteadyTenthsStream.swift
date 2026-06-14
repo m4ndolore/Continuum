@@ -154,6 +154,7 @@ private struct DataBus: View {
     let seed: UInt64
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var startedAt = Date()
 
     private struct Packet {
         let size: CGFloat
@@ -200,13 +201,13 @@ private struct DataBus: View {
                     draw(context, size: size, packets: field, clock: 0)
                 }
             } else {
-                TimelineView(.animation) { timeline in
+                TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { timeline in
                     Canvas { context, size in
                         draw(
                             context,
                             size: size,
                             packets: field,
-                            clock: timeline.date.timeIntervalSinceReferenceDate
+                            clock: timeline.date.timeIntervalSince(startedAt)
                         )
                     }
                 }

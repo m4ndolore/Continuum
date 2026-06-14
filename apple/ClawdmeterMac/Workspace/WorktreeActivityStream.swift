@@ -14,13 +14,11 @@ import ClawdmeterShared
 /// (.context "Branch Tab · Data Stream"). The packet field is deterministic
 /// (same seed + LCG as the source) so it reads identically across both color
 /// treatments — only the tint and opacity band differ. Renders a single static
-/// frame under Reduce Motion or while the window is inactive.
+/// frame under Reduce Motion.
 @available(macOS 14, *)
 struct WorktreeActivityStream: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // Mirror the sidebar's "pause cosmetic ticks while inactive" ethos — no
-    // visible motion to drive when the user can't see the window.
-    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var startedAt = Date()
 
     /// Packet tint — terra-cotta when the worktree is selected, white otherwise.
     let color: Color
@@ -52,13 +50,24 @@ struct WorktreeActivityStream: View {
     }
 
     /// Freeze the field to a single frame when motion is unwelcome.
-    private var isStatic: Bool { reduceMotion || controlActiveState == .inactive }
+    private var isStatic: Bool { reduceMotion }
 
     var body: some View {
-        TimelineView(.animation(paused: isStatic)) { timeline in
-            let time = isStatic ? 0 : timeline.date.timeIntervalSinceReferenceDate
-            Canvas { ctx, size in
-                draw(in: &ctx, size: size, time: time)
+        Group {
+            if isStatic {
+                Canvas { ctx, size in
+                    draw(in: &ctx, size: size, clock: 0)
+                }
+            } else {
+                TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { timeline in
+                    Canvas { ctx, size in
+                        draw(
+                            in: &ctx,
+                            size: size,
+                            clock: timeline.date.timeIntervalSince(startedAt)
+                        )
+                    }
+                }
             }
         }
         // Edge mask so the cable dissolves at both ends instead of hard-cutting.
@@ -67,14 +76,14 @@ struct WorktreeActivityStream: View {
         .accessibilityHidden(true)
     }
 
-    private func draw(in ctx: inout GraphicsContext, size: CGSize, time: Double) {
+    private func draw(in ctx: inout GraphicsContext, size: CGSize, clock: Double) {
         let travel = size.width + Self.overscan
         for p in packets {
             let frac: CGFloat
             if isStatic {
                 frac = CGFloat(p.phase)
             } else {
-                let raw = (time / p.period + p.phase).truncatingRemainder(dividingBy: 1)
+                let raw = (clock / p.period + p.phase).truncatingRemainder(dividingBy: 1)
                 frac = CGFloat(raw < 0 ? raw + 1 : raw)
             }
             let x = -Self.overscan + frac * travel
@@ -154,14 +163,23 @@ final class WorktreeStreamObserver: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var observedStoreKeys: [ObjectIdentifier] = []
     private var stores: [SessionChatStore] = []
-    var hasResolvedStores: Bool { !stores.isEmpty }
 
     /// Resolve the active sessions to their live stores and (re)subscribe to
     /// each store's turn-state. Subscriptions are rebuilt only when the resolved
     /// store set actually changes, so steady-state syncs are O(stores). Resolving
     /// every call also re-touches the model's LRU, keeping active stores warm.
-    func sync(activeSessions: [AgentSession], resolve: (AgentSession) -> SessionChatStore?) {
-        let resolved = activeSessions.compactMap(resolve)
+    @discardableResult
+    func sync(activeSessions: [AgentSession], resolve: (AgentSession) -> SessionChatStore?) -> Bool {
+        var resolved: [SessionChatStore] = []
+        var unresolved: Set<UUID> = []
+        resolved.reserveCapacity(activeSessions.count)
+        for session in activeSessions {
+            if let store = resolve(session) {
+                resolved.append(store)
+            } else {
+                unresolved.insert(session.id)
+            }
+        }
         let keys = resolved.map { ObjectIdentifier($0) }
         if keys != observedStoreKeys {
             observedStoreKeys = keys
@@ -177,6 +195,7 @@ final class WorktreeStreamObserver: ObservableObject {
             }
         }
         recompute()
+        return !unresolved.isEmpty
     }
 
     private func recompute() {
@@ -204,6 +223,10 @@ struct WorktreeStreamCable: View {
 
     @StateObject private var observer = WorktreeStreamObserver()
 
+    private var activeSessionIDs: [UUID] {
+        activeSessions.map(\.id)
+    }
+
     var body: some View {
         Group {
             if observer.isStreaming {
@@ -219,26 +242,25 @@ struct WorktreeStreamCable: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: observer.isStreaming)
-        .onAppear { syncObserver() }
-        .onChange(of: activeSessions) { _, _ in
-            syncObserver()
-        }
-        .task(id: activeSessions.map(\.id)) {
-            await retryStoreResolution()
+        .task(id: activeSessionIDs) {
+            await syncUntilResolved()
         }
     }
 
     @MainActor
-    private func syncObserver() {
-        observer.sync(activeSessions: activeSessions, resolve: resolveStore)
-    }
-
-    private func retryStoreResolution() async {
-        guard !activeSessions.isEmpty else { return }
-        for _ in 0..<40 {
-            await MainActor.run { syncObserver() }
-            if await MainActor.run(body: { observer.hasResolvedStores }) { return }
-            try? await Task.sleep(nanoseconds: 250_000_000)
+    private func syncUntilResolved() async {
+        // ~10s of escalating retries (12×250ms + 28×1s), then give up: a session
+        // that never resolves a store is a stale/ghost active row, not a transient
+        // mount race, and must not spin a 1Hz timer forever (reconciled #523↔#519).
+        let maxAttempts = 40
+        var needsRetry = observer.sync(activeSessions: activeSessions, resolve: resolveStore)
+        var attempt = 0
+        while needsRetry, attempt < maxAttempts {
+            let delay: UInt64 = attempt < 12 ? 250_000_000 : 1_000_000_000
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            needsRetry = observer.sync(activeSessions: activeSessions, resolve: resolveStore)
+            attempt += 1
         }
     }
 }
