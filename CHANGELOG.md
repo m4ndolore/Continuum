@@ -4,6 +4,22 @@ All notable changes to Continuum are recorded here. Marketing version
 is `MARKETING_VERSION` in `apple/project.yml`; build number is
 `CURRENT_PROJECT_VERSION` in the same file (source of truth for the DMG).
 
+## [0.42.3 build 250] - 2026-06-14 - Cross-vendor model switch fix + spawn-button UX + updater fix
+
+### Fixed
+
+- **Cross-vendor model switch** now respawns the agent on the new vendor's
+  runtime instead of only updating the UI chip. (#514)
+- **Updater progress-bar flicker** (flash-empty / off-screen slide between
+  download callbacks). (#515)
+- Empty-state meta chip row aligned under the composer box. (#511)
+
+### Changed
+
+- **Spawn sidebar button split:** row body one-click-spawns the default grid,
+  trailing "+" opens the config tray. (#513)
+- Hover wash on the Spawn "+" button. (#512)
+
 ## [0.42.2 build 249] - 2026-06-14 - Chat/composer/Code-workspace polish: working indicators, live diff + PR status
 
 A UI polish pass across the chat thread, composer, and Code workspace.
