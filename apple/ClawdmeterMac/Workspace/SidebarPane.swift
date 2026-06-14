@@ -1262,7 +1262,7 @@ struct SidebarPane: View {
         // streaming a turn* (input → cache → thinking → output) — observed live
         // by `WorktreeStreamCable` below, not inferred from this coarse status.
         let activeSessions = wt.sessions.filter { $0.status == .running || $0.status == .planning }
-        let rowLabels = worktreeDisplayLabels(for: wt, activeSessions: activeSessions)
+        let rowLabels = worktreeDisplayLabels(for: wt)
         let archiveAction = {
             let sessions = wt.sessions
             let ids = sessions.map(\.id)
@@ -1376,17 +1376,26 @@ struct SidebarPane: View {
     }
 
     private func worktreeDisplayLabels(
-        for wt: WorktreeGroup,
-        activeSessions: [AgentSession]
+        for wt: WorktreeGroup
     ) -> WorkspaceSessionTabLabel.Labels {
         let branch = wt.branch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let primary = activeSessions.max(by: { $0.lastEventAt < $1.lastEventAt }) else {
+        // Name the row after the same session clicking it opens — the
+        // most-recently-active across ALL sessions, not just running/planning
+        // ones. Gating on active sessions made an idle worktree fall back to
+        // the bare branch/city name until it happened to be running (or until
+        // the user opened it, which loaded the chat store) — the "name only
+        // shows when I click it" glitch.
+        guard let primary = wt.sessions.max(by: { $0.lastEventAt < $1.lastEventAt }) else {
             return WorkspaceSessionTabLabel.Labels(title: branch, subtitle: "")
         }
+        // Prefer durable session metadata (customName / goal) so the title is
+        // stable without touching the transcript. The assistant-summary
+        // fallback only peeks an ALREADY-loaded store: forcing a JSONL resolve
+        // per row would re-introduce the scan-on-every-render cost we avoid.
         let title = WorkspaceSessionTabLabel.shortSummary(for: primary)
             ?? WorkspaceSessionTabLabel.shortSummary(
                 for: primary,
-                assistantSummary: latestAssistantSummary(for: primary)
+                assistantSummary: loadedAssistantSummary(for: primary)
             )
         guard let title else {
             return WorkspaceSessionTabLabel.Labels(title: branch, subtitle: "")
@@ -2923,8 +2932,20 @@ struct SidebarPane: View {
 
     private func latestAssistantSummary(for session: AgentSession) -> String? {
         guard let store = model.chatStore(for: session) else { return nil }
+        return Self.latestAssistantSummary(in: store)
+    }
+
+    /// Like `latestAssistantSummary`, but peeks only an already-resident store
+    /// (never force-resolves a JSONL). Used while rendering sidebar rows so an
+    /// idle worktree's label can't trigger a per-row file scan.
+    private func loadedAssistantSummary(for session: AgentSession) -> String? {
+        guard let store = model.loadedChatStore(for: session) else { return nil }
+        return Self.latestAssistantSummary(in: store)
+    }
+
+    private static func latestAssistantSummary(in store: SessionChatStore) -> String? {
         for message in store.snapshot.messages.reversed() where message.kind == .assistantText {
-            if let title = Self.cleanSidebarTitle(message.body) {
+            if let title = cleanSidebarTitle(message.body) {
                 return title
             }
         }

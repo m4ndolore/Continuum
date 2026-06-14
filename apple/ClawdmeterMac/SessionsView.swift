@@ -1544,6 +1544,15 @@ public final class SessionsModel: ObservableObject {
         return store
     }
 
+    /// Returns an already-resident chat store WITHOUT creating or starting one.
+    /// `chatStore(for:)` force-resolves a JSONL (parent-walk + stat scan) and
+    /// begins tailing on a cache miss — far too heavy to call per row while the
+    /// sidebar re-renders. Label derivation peeks the loaded store only, falling
+    /// back to the branch name when nothing is resident yet.
+    public func loadedChatStore(for session: AgentSession) -> SessionChatStore? {
+        chatStores[session.id]
+    }
+
     public var knownOwnedJSONLPaths: Set<String> {
         var paths = Set<String>()
         for url in forcedChatStoreURLs.values {
