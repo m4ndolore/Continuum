@@ -28,6 +28,7 @@ struct ChatThreadScroll: View {
     let isReadOnly: Bool
     let onPlanRefine: () -> Void
     let onPlanApprove: () -> Void
+    let canPreviewTurn: Bool
     let onPreviewTurn: () -> Void
     let onRetryFailedTurn: (_ promptBody: String) -> Void
     let onRetryFailedTurnInNewChat: (_ promptBody: String) -> Void
@@ -46,6 +47,7 @@ struct ChatThreadScroll: View {
         isReadOnly: Bool,
         onPlanRefine: @escaping () -> Void,
         onPlanApprove: @escaping () -> Void,
+        canPreviewTurn: Bool = false,
         onPreviewTurn: @escaping () -> Void = {},
         onRetryFailedTurn: @escaping (_ promptBody: String) -> Void = { _ in },
         onRetryFailedTurnInNewChat: @escaping (_ promptBody: String) -> Void = { _ in }
@@ -63,6 +65,7 @@ struct ChatThreadScroll: View {
         self.isReadOnly = isReadOnly
         self.onPlanRefine = onPlanRefine
         self.onPlanApprove = onPlanApprove
+        self.canPreviewTurn = canPreviewTurn
         self.onPreviewTurn = onPreviewTurn
         self.onRetryFailedTurn = onRetryFailedTurn
         self.onRetryFailedTurnInNewChat = onRetryFailedTurnInNewChat
@@ -851,11 +854,12 @@ struct ChatThreadScroll: View {
     private func turnChipStrip(_ turn: TranscriptTurn) -> some View {
         let artifacts = turn.outputArtifacts
         let files = turn.editedFiles
-        if turn.finalAssistant != nil || !artifacts.isEmpty || !files.isEmpty {
+        let showPreview = canPreviewTurn && turn.finalAssistant != nil
+        if showPreview || !artifacts.isEmpty || !files.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                if turn.finalAssistant != nil || !artifacts.isEmpty {
+                if showPreview || !artifacts.isEmpty {
                     HStack(spacing: 8) {
-                        if turn.finalAssistant != nil {
+                        if showPreview {
                             Button(action: ContinuumAnalytics.wrapButton(
                                     "preview_turn",
                                     {

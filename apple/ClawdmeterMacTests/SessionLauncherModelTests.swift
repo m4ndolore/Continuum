@@ -456,6 +456,57 @@ final class SessionLauncherModelTests: XCTestCase {
         )
     }
 
+    func test_previewChipRequiresPreviewTarget() {
+        let session = Self.codeSession(
+            agent: .claude,
+            model: "claude-opus-4-8-1m",
+            worktreePath: "/tmp/clawdmeter-no-preview-\(UUID().uuidString)"
+        )
+
+        XCTAssertFalse(
+            CenterThread.hasPreviewTarget(
+                session: session,
+                messages: [
+                    Self.chatMessage(kind: .userText, title: "You", body: "is this claude or codex?"),
+                    Self.chatMessage(kind: .assistantText, title: "Claude", body: "This is Claude Code.")
+                ],
+                runProfile: nil
+            ),
+            "A completed assistant turn alone must not expose the Preview chip."
+        )
+    }
+
+    func test_previewChipAppearsForTranscriptOrRecordedLocalURL() {
+        let session = Self.codeSession(
+            agent: .claude,
+            model: "claude-opus-4-8-1m",
+            worktreePath: "/tmp/clawdmeter-preview-\(UUID().uuidString)"
+        )
+
+        XCTAssertTrue(
+            CenterThread.hasPreviewTarget(
+                session: session,
+                messages: [
+                    Self.chatMessage(kind: .assistantText, title: "Claude", body: "Preview is available at http://127.0.0.1:5173.")
+                ],
+                runProfile: nil
+            )
+        )
+
+        let recorded = RunProfileStateSnapshot(
+            sessionId: session.id,
+            detectedURL: "http://localhost:3000",
+            status: "idle"
+        )
+        XCTAssertTrue(
+            CenterThread.hasPreviewTarget(
+                session: session,
+                messages: [],
+                runProfile: recorded
+            )
+        )
+    }
+
     func test_configureProvisionalLaunchGivesSub100msFeedbackForRapidPickerToggles() async throws {
         let registryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("SessionLauncherModelPerfTests-\(UUID().uuidString).json")

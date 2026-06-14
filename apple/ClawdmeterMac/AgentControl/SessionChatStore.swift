@@ -445,6 +445,18 @@ public final class SessionChatStore {
         pendingMessage = nil
     }
 
+    /// Clear an acknowledged optimistic send only if the same in-flight slot is
+    /// still waiting for transcript reconciliation. This prevents a successful
+    /// daemon ack from leaving a permanent "Sending..." bubble when a provider
+    /// accepts input but does not echo the user row in the shape we match.
+    public func clearPendingIfSending(id: UUID) {
+        guard let current = pendingMessage,
+              current.id == id,
+              current.state == .sending
+        else { return }
+        pendingMessage = nil
+    }
+
     /// A13 — flip the pending bubble to `.failed` (D24 rejection
     /// handling). The bubble stays visible with an error chip so the
     /// user can retry or dismiss; it's NOT silently dropped. `error`

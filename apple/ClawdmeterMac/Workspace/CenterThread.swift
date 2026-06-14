@@ -504,6 +504,11 @@ struct CenterThread: View {
                         await model.approvePlan(id: session.id)
                     }
                 },
+                canPreviewTurn: Self.hasPreviewTarget(
+                    session: session,
+                    messages: store.messages,
+                    runProfile: workbenchState.runProfile(for: session.id)
+                ),
                 onPreviewTurn: onPreviewRequested,
                 onRetryFailedTurn: { promptBody in
                     Task { await performTurnRetry(promptBody: promptBody) }
@@ -803,6 +808,14 @@ struct CenterThread: View {
         chatStore.injectPending(text: trimmed, attachmentRefs: attachmentRefs)
     }
 
+    private func schedulePendingAckClear(chatStore: SessionChatStore?, pendingId: UUID?) {
+        guard let chatStore, let pendingId else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            chatStore.clearPendingIfSending(id: pendingId)
+        }
+    }
+
     private func createLifecycleCheckpoint(summary: String, for targetSession: AgentSession? = nil) async -> Bool {
         let service = CheckpointService()
         let checkpointSession = targetSession ?? session
@@ -888,9 +901,20 @@ struct CenterThread: View {
 
         let sender = MacComposerSender(port: Int(port), token: (AppDelegate.runtime?.agentControlServer.localLoopbackToken ?? ""))
         let chatStore = model.chatStore(for: target)
+        let pendingId = chatStore?.pendingMessage?.id
         let asFollowUp = Self.shouldSendPromptAsFollowUp(snapshot: chatStore?.snapshot)
         var stagedPaths: [URL] = []
-        if let dir = AttachmentStaging.stagingDir(for: target) {
+        if !draftAttachments.isEmpty {
+            guard let dir = AttachmentStaging.stagingDir(for: target) else {
+                finishBoundSendWithError(
+                    .daemonError(message: "Couldn't create attachment staging directory."),
+                    promotedTarget: promotedReadOnlyTarget,
+                    draftText: draftText,
+                    draftAttachments: draftAttachments,
+                    draftBrowserComments: draftBrowserComments
+                )
+                return
+            }
             for att in composerStore.attachments {
                 do {
                     let staged = try AttachmentStaging.stage(source: att.sourceURL, into: dir, attachmentId: att.id)
@@ -919,13 +943,13 @@ struct CenterThread: View {
                 clientIntentId: intentId
             )
             composerStore.endSend()
+            schedulePendingAckClear(chatStore: chatStore, pendingId: pendingId)
             // A13: daemon accepted the send. The auto-reconcile in
             // SessionChatStore clears the pending bubble once the real
             // user line lands in the JSONL — typically within a few
-            // hundred ms. If the JSONL tail is slow, leaving the bubble
-            // up as "Sending…" is still correct UX (the message IS in
-            // flight). We do NOT clear it here proactively because the
-            // ack-vs-JSONL race could flicker the bubble out and back in.
+            // hundred ms. If that echo never arrives in the expected
+            // shape, schedulePendingAckClear clears the same pending slot
+            // after a short grace window so the UI cannot remain stuck.
             // A13: drain any messages that piled up while the daemon was
             // offline — now that one send succeeded, the daemon is reachable.
             // Offline queued messages stay visible for explicit retry. A
@@ -1405,6 +1429,24 @@ struct CenterThread: View {
             return true
         }
         return shouldSendPromptAsFollowUp(snapshot: snapshot)
+    }
+
+    static func hasPreviewTarget(
+        session: AgentSession,
+        messages: [ChatMessage],
+        runProfile: RunProfileStateSnapshot?
+    ) -> Bool {
+        if let detectedURL = runProfile?.detectedURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !detectedURL.isEmpty,
+           RunProfileManager.firstLocalHTTPURL(in: detectedURL) != nil {
+            return true
+        }
+        let persistedCommand = runProfile?.command?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PreviewLaunchPolicy.resolve(
+            session: session,
+            messages: messages,
+            persistedCommand: persistedCommand?.isEmpty == false ? persistedCommand : nil
+        ) != nil
     }
 
     private func applyPendingFirstSendRecovery() {

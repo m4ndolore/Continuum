@@ -107,6 +107,28 @@ final class SessionChatStorePendingTests: XCTestCase {
         XCTAssertNil(store.pendingMessage)
     }
 
+    func test_clearPendingIfSending_onlyClearsMatchingSendingSlot() {
+        let store = SessionChatStore(sessionId: UUID(), sdkOnly: true)
+        let pending = store.injectPending(text: "accepted send")
+
+        store.clearPendingIfSending(id: UUID())
+        XCTAssertEqual(store.pendingMessage?.id, pending.id)
+
+        store.clearPendingIfSending(id: pending.id)
+        XCTAssertNil(store.pendingMessage)
+    }
+
+    func test_clearPendingIfSending_preservesFailedSlot() {
+        let store = SessionChatStore(sessionId: UUID(), sdkOnly: true)
+        let pending = store.injectPending(text: "failed send")
+        store.markPendingFailed(error: "HTTP 500")
+
+        store.clearPendingIfSending(id: pending.id)
+
+        XCTAssertEqual(store.pendingMessage?.id, pending.id)
+        XCTAssertEqual(store.pendingMessage?.state, .failed)
+    }
+
     func test_perLineIngestTasksAreRemovedAfterCompletion() async {
         let store = SessionChatStore(sessionId: UUID(), sdkOnly: true)
         let task = Task<Void, Never> {}
