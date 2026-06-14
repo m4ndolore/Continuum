@@ -492,6 +492,72 @@ final class SidebarProjectionCacheTests: XCTestCase {
         )
     }
 
+    func test_priorityWorkspaceBranchesStayVisibleAcrossNonArchiveStatusFilters() {
+        let now = Date(timeIntervalSince1970: 1_900_000_000)
+        let repoKey = "/Users/dev/clawdmeter"
+        let running = Self.makeSession(
+            index: 20,
+            repoKey: repoKey,
+            workspacePath: "\(repoKey)/.claude/worktrees/running",
+            lastEventAt: now,
+            status: .running
+        )
+        let done = Self.makeSession(
+            index: 21,
+            repoKey: repoKey,
+            workspacePath: "\(repoKey)/.claude/worktrees/done",
+            lastEventAt: now.addingTimeInterval(-10),
+            status: .done
+        )
+        let paused = Self.makeSession(
+            index: 22,
+            repoKey: repoKey,
+            workspacePath: "\(repoKey)/.claude/worktrees/paused",
+            lastEventAt: now.addingTimeInterval(-20),
+            status: .paused
+        )
+        let archived = Self.makeSession(
+            index: 23,
+            repoKey: repoKey,
+            workspacePath: "\(repoKey)/.claude/worktrees/archived",
+            lastEventAt: now.addingTimeInterval(10),
+            status: .done,
+            archivedAt: now
+        )
+        let expectedUnarchived = [running.id, done.id, paused.id]
+
+        for filter in [SessionStatusFilter.all, .active, .inReview, .done] {
+            let projection = Self.buildProjection(
+                sessions: [running, done, paused, archived],
+                repos: [Self.repo(key: repoKey)],
+                statusFilter: filter,
+                grouping: .status,
+                now: now
+            )
+
+            XCTAssertEqual(
+                projection.workspaceSections.flatMap(\.sessions).map(\.id),
+                expectedUnarchived,
+                "\(filter.displayName) must not hide unarchived workspace branches from Projects."
+            )
+            XCTAssertEqual(
+                projection.visibleSessions.map(\.id),
+                expectedUnarchived,
+                "\(filter.displayName) must keep keyboard/sidebar visibility aligned with the branch rows."
+            )
+        }
+
+        let archiveOnly = Self.buildProjection(
+            sessions: [running, done, paused, archived],
+            repos: [Self.repo(key: repoKey)],
+            statusFilter: .archived,
+            grouping: .status,
+            now: now
+        )
+        XCTAssertEqual(archiveOnly.workspaceSections.flatMap(\.sessions).map(\.id), [archived.id])
+        XCTAssertEqual(archiveOnly.visibleSessions.map(\.id), [archived.id])
+    }
+
     func test_priorityProjectionHidesArchivedInNormalStatusAndShowsOnlyArchiveFilter() {
         let now = Date(timeIntervalSince1970: 1_900_000_000)
         let repoKey = "/Users/dev/clawdmeter"

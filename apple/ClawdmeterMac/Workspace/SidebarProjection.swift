@@ -210,9 +210,13 @@ enum SidebarProjectionBuilder {
             passesArchiveGate($0, statusFilter: statusFilter, showArchived: showArchived)
         }
         let pinSorted = pinSorted(archiveFiltered, pinnedSessionIds: pinnedSessionIds)
+        // Workspace branch rows are durable anchors in the Code sidebar.
+        // Status transitions (running -> done, planning -> review, etc.)
+        // must not make an unarchived branch disappear; only the Archive
+        // gate is allowed to remove it from Projects.
         let firstPartySessions = searchFilteredSessions.filter {
             isFirstPartyCodeSession($0)
-                && passesCodeStatus($0, statusFilter: statusFilter, showArchived: showArchived, reviewSessionIds: reviewIds, now: now)
+                && passesArchiveGate($0, statusFilter: statusFilter, showArchived: showArchived)
         }
         let canonicalRepos = SessionSidebarGrouper.canonicalizeRepos(repos)
         let workspaceSections = buildWorkspaceSections(
@@ -360,30 +364,6 @@ enum SidebarProjectionBuilder {
             return showArchived
         }
         return true
-    }
-
-    private static func passesCodeStatus(
-        _ session: AgentSession,
-        statusFilter: SessionStatusFilter,
-        showArchived: Bool,
-        reviewSessionIds: Set<UUID>,
-        now: Date
-    ) -> Bool {
-        guard passesArchiveGate(session, statusFilter: statusFilter, showArchived: showArchived) else {
-            return false
-        }
-        switch statusFilter {
-        case .all:
-            return true
-        case .active:
-            return SessionSidebarGrouper.bucket(for: session, reviewSessionIds: reviewSessionIds, now: now) == .active
-        case .inReview:
-            return SessionSidebarGrouper.bucket(for: session, reviewSessionIds: reviewSessionIds, now: now) == .inReview
-        case .done:
-            return SessionSidebarGrouper.bucket(for: session, reviewSessionIds: reviewSessionIds, now: now) == .done
-        case .archived:
-            return session.archivedAt != nil
-        }
     }
 
     private static func buildWorkspaceSections(
