@@ -267,37 +267,54 @@ struct ChatThreadScroll: View {
                 // Jump-to-latest CTA. Visible whenever the user has
                 // scrolled away from the bottom (a new turn lands while
                 // they're reading history). Click → scroll-to-last-item.
+                // Round chevron FAB matching the Claude desktop affordance:
+                // a floating circle, soft drop shadow, centered at the bottom.
+                // The shadow is allowed because this is a genuinely floating
+                // control, not an inline panel (DESIGN.md "Hairline-as-structure"
+                // reserves shadows for floating surfaces).
                 if !userPinnedToBottom, !projection.turns.isEmpty {
-                    HStack(spacing: 0) {
-                        Button(action: ContinuumAnalytics.wrapButton(
-                                "jump_to_bottom",
-                                {
-                            autoScrollTask?.cancel()
-                            autoScrollTask = Task { @MainActor in
-                                await jumpToBottom(proxy, animated: true)
-                            }
-
-                                }
-                            )) {
-                            Label(
-                                unreadWhileReading > 0 ? "Jump to latest (\(unreadWhileReading))" : "Jump to latest",
-                                systemImage: "arrow.down.circle.fill"
-                            )
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(ContinuumTokens.surface2, in: Capsule())
-                                .overlay(Capsule().stroke(Color.secondary.opacity(0.25), lineWidth: 0.5))
+                    Button(action: ContinuumAnalytics.wrapButton(
+                            "jump_to_bottom",
+                            {
+                        autoScrollTask?.cancel()
+                        autoScrollTask = Task { @MainActor in
+                            await jumpToBottom(proxy, animated: true)
                         }
-                        .buttonStyle(PressableButtonStyle())
-                        .keyboardShortcut(.downArrow, modifiers: [.command])
-                        .help("Jump to latest message (⌘↓)")
-
-                        Spacer(minLength: 0)
+                            }
+                        )) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(t.fg)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(t.surface3))
+                            .overlay(Circle().stroke(t.hairline, lineWidth: 0.5))
+                            .shadow(color: .black.opacity(t.dark ? 0.45 : 0.18), radius: 8, x: 0, y: 3)
+                            // Preserve the unread-while-reading signal as a small
+                            // neutral count badge perched on the circle.
+                            .overlay(alignment: .top) {
+                                if unreadWhileReading > 0 {
+                                    Text("\(unreadWhileReading)")
+                                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                        .monospacedDigit()
+                                        .foregroundStyle(t.fg)
+                                        .padding(.horizontal, 5)
+                                        .frame(minWidth: 16, minHeight: 16)
+                                        .background(Capsule().fill(t.modal))
+                                        .overlay(Capsule().stroke(t.hairline, lineWidth: 0.5))
+                                        .offset(y: -9)
+                                }
+                            }
                     }
-                    .padding(.leading, 16)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .buttonStyle(PressableButtonStyle())
+                    .keyboardShortcut(.downArrow, modifiers: [.command])
+                    .help("Jump to latest message (⌘↓)")
+                    .accessibilityLabel(
+                        unreadWhileReading > 0
+                            ? "Jump to latest, \(unreadWhileReading) new"
+                            : "Jump to latest"
+                    )
+                    .padding(.bottom, 14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
                 // v0.7.16: thinking-indicator overlay removed. It's now
