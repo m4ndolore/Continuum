@@ -33,6 +33,9 @@ struct SidebarPane: View {
     /// Re-entrancy guard so a double-click on the Spawn row body can't fire
     /// two default-spawn batches before the first group lands.
     @State private var isSpawningDefault: Bool = false
+    /// Hover state for the persistent "+" affordance inside the Spawn row, so
+    /// it lights up + gets a rounded-rect backing when the cursor lands on it.
+    @State private var spawnPlusHovering: Bool = false
 
     /// v0.5.4: rename sheet state. v0.5.9: split into a dedicated bool
     /// + data target — the `Binding(get:set:)` pattern for `isPresented:`
@@ -636,7 +639,9 @@ struct SidebarPane: View {
                     .foregroundStyle(t.fg)
                 Spacer()
                 // Reserve the trailing lane the overlay buttons occupy so the
-                // label never tucks under the "+"/gear.
+                // label never tucks under the "+"/gear. The real "+" is the
+                // sibling overlay Button below (#513 split); #512's hover wash
+                // is layered onto that button, not this spacer.
                 Color.clear.frame(width: 24, height: 1)
             }
             .padding(.horizontal, 10)
@@ -677,12 +682,21 @@ struct SidebarPane: View {
                     .accessibilityIdentifier("code.sidebar.spawn.settings")
                 }
                 // Persistent "+" opens the config tray (pick count + agent mix).
+                // #512: hovering the "+" itself lights it (brighter glyph + a
+                // neutral rounded wash), independent of the row-level hover that
+                // reveals the gear.
                 Button { showingSpawnSheet = true } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(spawnButtonHovering ? t.fg2 : t.fg3)
+                        .foregroundStyle(spawnPlusHovering ? t.fg2 : t.fg3)
                         .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(spawnPlusHovering ? t.hover : Color.clear)
+                        )
                         .contentShape(Rectangle())
+                        .onHover { spawnPlusHovering = $0 }
+                        .animation(.easeOut(duration: 0.12), value: spawnPlusHovering)
                 }
                 .buttonStyle(.plain)
                 .help("Configure a new spawn — pick count and agent mix")
