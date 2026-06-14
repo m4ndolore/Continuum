@@ -176,7 +176,6 @@ struct ContextUsageChip: View {
     let info: UsageStatusInfo
 
     @State private var showingPopover = false
-    @State private var isHovered = false
 
     struct RingDescriptor: Equatable {
         let fraction: Double
@@ -198,11 +197,13 @@ struct ContextUsageChip: View {
  showingPopover.toggle() 
                 }
             )) {
+            // DESIGN.md §pill: capsule fills are reserved for segmented
+            // controls + switches. This is a single ring button, so it
+            // stands as a bare ring with no lighter pill behind it; padding
+            // is kept only to preserve a comfortable click target.
             ring
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(Color.secondary.opacity(isHovered ? 0.16 : 0.10), in: Capsule())
-            .overlay(Capsule().stroke(isHovered ? Color.secondary.opacity(0.24) : Color.clear, lineWidth: 0.75))
             .contentShape(Capsule())
         }
         .buttonStyle(PressableButtonStyle())
@@ -210,7 +211,6 @@ struct ContextUsageChip: View {
         .accessibilityLabel("Context window")
         .accessibilityValue(percentText)
         .accessibilityIdentifier("code.composer.context-usage")
-        .onHover { isHovered = $0 }
         .onReceive(NotificationCenter.default.publisher(for: .composerOpenContextUsage)) { _ in
             showingPopover = true
         }
