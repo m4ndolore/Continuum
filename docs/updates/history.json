@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.42.4",
+    "build": "251",
+    "title": "Continuum 0.42.4",
+    "publishedAt": "2026-06-14T18:24:54Z",
+    "notesURL": "https://darshanbathija.github.io/Continuum/updates/release-notes/Continuum-0.42.4-arm64.md"
+  },
+  {
     "version": "0.42.3",
     "build": "250",
     "title": "Continuum 0.42.3",

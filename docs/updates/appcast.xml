@@ -3,6 +3,16 @@
     <channel>
         <title>Continuum</title>
         <item>
+            <title>0.42.4</title>
+            <pubDate>Mon, 15 Jun 2026 01:24:15 +0700</pubDate>
+            <sparkle:version>251</sparkle:version>
+            <sparkle:shortVersionString>0.42.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:releaseNotesLink>https://darshanbathija.github.io/Continuum/updates/release-notes/Continuum-0.42.4-arm64.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/darshanbathija/Continuum/releases/download/mac-updates/Continuum-0.42.4-arm64.zip" length="180569934" type="application/octet-stream" sparkle:edSignature="GMlUeBItyVQHFcFQHKAIZG4QVx7821lOBZqWH4ilhN9olkBUrbyKJFHwEpD1W/wV+Igb8M3w3FfxfjEfG3pkCA=="/>
+        </item>
+        <item>
             <title>0.42.3</title>
             <pubDate>Sun, 14 Jun 2026 21:06:42 +0700</pubDate>
             <sparkle:version>250</sparkle:version>
@@ -21,16 +31,6 @@
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <sparkle:releaseNotesLink>https://darshanbathija.github.io/Continuum/updates/release-notes/Continuum-0.42.2-arm64.md</sparkle:releaseNotesLink>
             <enclosure url="https://github.com/darshanbathija/Continuum/releases/download/mac-updates/Continuum-0.42.2-arm64.zip" length="180527486" type="application/octet-stream" sparkle:edSignature="/ps9k2M482v1lUBJQvSUCtlk8g05+NvL/4UtrGKS3aoa3Bjx5Gh+MtzRmOP6iYNsA2yZ98BKrWxxTh+wHgoYDA=="/>
-        </item>
-        <item>
-            <title>0.42.1</title>
-            <pubDate>Sun, 14 Jun 2026 17:51:02 +0700</pubDate>
-            <sparkle:version>248</sparkle:version>
-            <sparkle:shortVersionString>0.42.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <sparkle:releaseNotesLink>https://darshanbathija.github.io/Continuum/updates/release-notes/Continuum-0.42.1-arm64.md</sparkle:releaseNotesLink>
-            <enclosure url="https://github.com/darshanbathija/Continuum/releases/download/mac-updates/Continuum-0.42.1-arm64.zip" length="180510052" type="application/octet-stream" sparkle:edSignature="yVmPGl0kATDtsiaBnS+crbgvS6SWduy7dlbZbL69pm2hB8ZtzbLDrIQiqnHmVp8mBMwYAwy+e45GAbf9yJS0Dg=="/>
         </item>
     </channel>
 </rss>
