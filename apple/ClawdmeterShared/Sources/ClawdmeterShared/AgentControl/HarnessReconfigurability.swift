@@ -71,3 +71,32 @@ public func crossVendorSwitchTarget(from oldAgent: AgentKind, to newAgent: Agent
     }
     return .unsupported(reason: "That agent can't be switched into mid-session.")
 }
+
+/// Decide whether a just-spawned session needs a cross-vendor runtime switch to
+/// match the model chip the user is now looking at. Returns the entry the runtime
+/// should converge to, or `nil` when the chip already agrees with what spawned
+/// (so the caller never fires a needless same-vendor respawn).
+///
+/// This closes the quick-spawn provisioning race: the per-repo "+" launches a
+/// fixed-vendor session, and a model-chip toggle made WHILE it's still
+/// provisioning records into the composer chip but can lose the launch-config
+/// write — leaving the spawn default's runtime stranded under the new chip
+/// (e.g. chip says Opus, Codex keeps running). After provisioning completes the
+/// caller feeds the spawned agent + the chip's model id here; a non-nil result
+/// means "the chip outran the spawn — switch the runtime to this entry."
+///
+/// Pure + shared so the race-window decision is unit-testable without the daemon,
+/// mirroring `crossVendorSwitchTarget`.
+public func pendingChipReconcileEntry(
+    spawnedAgent: AgentKind,
+    chipModelId: String?,
+    chipCustomProviderId: String?,
+    catalog: ModelCatalog
+) -> ModelCatalogEntry? {
+    guard let id = chipModelId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !id.isEmpty,
+          let entry = catalog.entry(forId: id, customProviderId: chipCustomProviderId),
+          entry.provider != spawnedAgent
+    else { return nil }
+    return entry
+}

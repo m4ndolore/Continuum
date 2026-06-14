@@ -1063,6 +1063,17 @@ public final class SessionsModel: ObservableObject {
                 recordWorkspaceSession(repoRoot: repoKey, sessionId: sessionId)
                 provisioningSessionIds.remove(sessionId)
                 await refresh()
+                // Mid-provision the user may have toggled the model chip to a
+                // *different vendor's* model (e.g. quick-spawn Codex → Opus). That
+                // pick lands in the composer store + provisional config, but it
+                // loses the race when it arrives after makeProvisionedLaunchRequest
+                // read the launch config and before provisionalLaunchConfigurations
+                // is cleared — so the runtime strands on the spawn default under the
+                // new chip (chip says Opus, Codex keeps running). Now that the real
+                // spawned agent is live, converge the runtime to the chip the user
+                // is looking at. Must run BEFORE signalPendingFirstSendReady so any
+                // queued first-send lands on the switched runtime, not the old one.
+                await reconcileRuntimeToChipIntent(sessionId: sessionId)
                 // Final step: mark the agent ready (final spring checkmark), then
                 // let the "Codex ready" state linger briefly and dismiss the trail.
                 if var p = provisioningProgress[sessionId] {
@@ -1161,6 +1172,28 @@ public final class SessionsModel: ObservableObject {
             sessionId: sessionId,
             customProviderId: launchCustomProviderId
         )
+    }
+
+    /// Converge a just-provisioned session's runtime to the composer chip's
+    /// intent. Closes the quick-spawn race where toggling the model mid-provision
+    /// updated the chip but lost the launch-config write, stranding the spawn
+    /// default's runtime under the new chip. A no-op unless the chip resolved to a
+    /// different vendor than the one that spawned; `switchModel` then tears down
+    /// the spawned runtime and spawns the picked vendor's in place (transcript is
+    /// empty here, so it's a clean re-spawn) and surfaces its own "Switching…"
+    /// toast so the reconcile is visible, not silent. The cross-vendor decision
+    /// is the pure, unit-tested `pendingChipReconcileEntry` (shared package).
+    private func reconcileRuntimeToChipIntent(sessionId: UUID) async {
+        guard let store = composerStores[sessionId],
+              let live = registry.session(id: sessionId),
+              let entry = pendingChipReconcileEntry(
+                  spawnedAgent: live.agent,
+                  chipModelId: store.modelId,
+                  chipCustomProviderId: store.customProviderId ?? live.customProviderId,
+                  catalog: .bundled
+              )
+        else { return }
+        await switchModel(sessionId: sessionId, to: entry, effort: store.effort)
     }
 
     /// Bottom-anchored transient toast wired to MacRootView's existing
