@@ -131,6 +131,8 @@ final class AcpHarnessBridgeTests: XCTestCase {
             store.messages.contains { $0.kind == .toolCall && $0.title == "run tests" }
         }
         XCTAssertTrue(rendered)
+        let streaming = await waitUntil { store.snapshot.currentTurnState == .streaming }
+        XCTAssertTrue(streaming, "tool activity must keep the session activity stream on")
         await bridge.teardown()
     }
 

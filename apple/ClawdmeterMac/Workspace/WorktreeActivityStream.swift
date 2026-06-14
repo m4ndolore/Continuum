@@ -154,6 +154,7 @@ final class WorktreeStreamObserver: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var observedStoreKeys: [ObjectIdentifier] = []
     private var stores: [SessionChatStore] = []
+    var hasResolvedStores: Bool { !stores.isEmpty }
 
     /// Resolve the active sessions to their live stores and (re)subscribe to
     /// each store's turn-state. Subscriptions are rebuilt only when the resolved
@@ -218,9 +219,26 @@ struct WorktreeStreamCable: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: observer.isStreaming)
-        .onAppear { observer.sync(activeSessions: activeSessions, resolve: resolveStore) }
-        .onChange(of: activeSessions.map(\.id)) { _, _ in
-            observer.sync(activeSessions: activeSessions, resolve: resolveStore)
+        .onAppear { syncObserver() }
+        .onChange(of: activeSessions) { _, _ in
+            syncObserver()
+        }
+        .task(id: activeSessions.map(\.id)) {
+            await retryStoreResolution()
+        }
+    }
+
+    @MainActor
+    private func syncObserver() {
+        observer.sync(activeSessions: activeSessions, resolve: resolveStore)
+    }
+
+    private func retryStoreResolution() async {
+        guard !activeSessions.isEmpty else { return }
+        for _ in 0..<40 {
+            await MainActor.run { syncObserver() }
+            if await MainActor.run(body: { observer.hasResolvedStores }) { return }
+            try? await Task.sleep(nanoseconds: 250_000_000)
         }
     }
 }

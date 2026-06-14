@@ -18,6 +18,14 @@ public enum AcpStoreOp: Sendable, Equatable {
 /// tool calls, permission prompts, and turn state map directly.
 public struct AcpHarnessProjection: Sendable {
     private var assistantBuffer = ""
+    /// True once a `turnEnded`/`error` set a terminal turn-state. While set,
+    /// *ambient* trailing signals (`usage`, `diff`) must NOT re-open the turn —
+    /// otherwise a late usage notification (it streams on a separate task from
+    /// the prompt-response that yields `turnEnded`) would flip the activity
+    /// stream back to `.streaming` and leave the cable stuck-on forever. Real
+    /// content events (text/thought/plan/tool) clear it and legitimately start
+    /// the next turn.
+    private var turnEnded = false
     /// Display name of the agent (e.g. "Grok", "Cursor") used as the permission
     /// prompt header. Defaults to a generic label so tests/util callers needn't
     /// supply one.
@@ -34,6 +42,7 @@ public struct AcpHarnessProjection: Sendable {
             // a delta) after streaming deltas that already built the same text;
             // appending it would double the bubble. Skip a chunk that exactly
             // equals everything accumulated so far — real token deltas never do.
+            turnEnded = false
             if !assistantBuffer.isEmpty, text == assistantBuffer {
                 return [.setTurnState(.streaming)]
             }
@@ -42,23 +51,35 @@ public struct AcpHarnessProjection: Sendable {
 
         case .agentThoughtDelta:
             // Reasoning is not surfaced as a chat row in v1.
+            turnEnded = false
             return [.setTurnState(.streaming)]
 
         case .plan(let entries):
-            return [.setPlanText(Self.formatPlan(entries))]
+            turnEnded = false
+            return [.setTurnState(.streaming), .setPlanText(Self.formatPlan(entries))]
 
         case .toolCall(let tc):
-            return [.appendToolCall(title: tc.title ?? tc.kind ?? "tool", status: tc.status.rawValue)]
+            turnEnded = false
+            return [
+                .setTurnState(.streaming),
+                .appendToolCall(title: tc.title ?? tc.kind ?? "tool", status: tc.status.rawValue)
+            ]
 
         case .diff:
-            // Diffs render through the existing git-diff pane in v1.
-            return []
+            // Diffs render through the existing git-diff pane in v1. Treat as an
+            // ambient signal: keep the turn live mid-work, but don't re-open a
+            // turn that already ended (a trailing diff must not relight the cable).
+            return turnEnded ? [] : [.setTurnState(.streaming)]
 
         case .permissionRequest(let req):
             return [.setPermissionPrompt(Self.permissionPrompt(for: req, header: agentDisplayName))]
 
         case .usage:
-            return []
+            // Ambient: usage updates stream on a separate task from the prompt
+            // response that yields `turnEnded`, so one can land after the turn
+            // is done. Keep the turn live mid-work, but never re-open an ended
+            // turn — otherwise the activity stream sticks on forever.
+            return turnEnded ? [] : [.setTurnState(.streaming)]
 
         case .contextBreakdown:
             return []
@@ -67,6 +88,7 @@ public struct AcpHarnessProjection: Sendable {
             return []
 
         case .turnEnded(let reason):
+            turnEnded = true
             var ops: [AcpStoreOp] = []
             let text = assistantBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
@@ -78,6 +100,7 @@ public struct AcpHarnessProjection: Sendable {
             return ops
 
         case .error(_, let message):
+            turnEnded = true
             return [.appendErrorText(message), .setTurnState(.interrupted)]
 
         case .unknownUpdate:

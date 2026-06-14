@@ -37,9 +37,45 @@ final class AcpHarnessProjectionTests: XCTestCase {
             ACPPlanEntry(content: "Second", status: "in_progress"),
             ACPPlanEntry(content: "Third", status: "pending"),
         ]))
-        XCTAssertEqual(plan, [.setPlanText("[x] First\n[~] Second\n[ ] Third")])
+        XCTAssertEqual(plan, [
+            .setTurnState(.streaming),
+            .setPlanText("[x] First\n[~] Second\n[ ] Third")
+        ])
         let tool = p.apply(.toolCall(HarnessToolCall(toolCallId: "t", title: "run tests", kind: "execute", status: .inProgress)))
-        XCTAssertEqual(tool, [.appendToolCall(title: "run tests", status: "in_progress")])
+        XCTAssertEqual(tool, [
+            .setTurnState(.streaming),
+            .appendToolCall(title: "run tests", status: "in_progress")
+        ])
+    }
+
+    func testUsageAndDiffKeepTurnActive() {
+        var p = AcpHarnessProjection()
+        XCTAssertEqual(
+            p.apply(.usage(HarnessUsage(inputTokens: 10, outputTokens: 2, totalTokens: 12))),
+            [.setTurnState(.streaming)]
+        )
+        XCTAssertEqual(
+            p.apply(.diff(HarnessDiff(path: "App.swift", oldText: nil, newText: "@@"))),
+            [.setTurnState(.streaming)]
+        )
+    }
+
+    /// A late `usage`/`diff` notification can land *after* `turnEnded` (they
+    /// stream on a separate task from the prompt response). Such trailing
+    /// ambient signals must not re-open the completed turn, or the activity
+    /// stream sticks on "working" forever.
+    func testTrailingUsageOrDiffDoesNotReopenEndedTurn() {
+        var p = AcpHarnessProjection()
+        _ = p.apply(.toolCall(HarnessToolCall(toolCallId: "t", title: "run", kind: "execute", status: .inProgress)))
+        let end = p.apply(.turnEnded(.endTurn))
+        XCTAssertEqual(end.last, .setTurnState(.completed))
+        // Trailing ambient signals after turn end emit nothing — stays completed.
+        XCTAssertEqual(p.apply(.usage(HarnessUsage(totalTokens: 5))), [])
+        XCTAssertEqual(p.apply(.diff(HarnessDiff(path: "a.swift", oldText: nil, newText: "@@"))), [])
+        // But real content (the next turn) legitimately re-opens streaming.
+        XCTAssertEqual(p.apply(.agentMessageDelta("next")), [.setTurnState(.streaming)])
+        // Once re-opened, ambient signals keep the turn live again.
+        XCTAssertEqual(p.apply(.usage(HarnessUsage(totalTokens: 9))), [.setTurnState(.streaming)])
     }
 
     func testPermissionPromptMappingAndStableId() {
