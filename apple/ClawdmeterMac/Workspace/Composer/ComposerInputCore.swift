@@ -1767,42 +1767,40 @@ private struct PendingMessageStrip: View {
 
     @ViewBuilder
     private func bodyCard(_ pending: SessionChatStore.PendingMessage) -> some View {
-        let body = pending.body.isEmpty
-            ? (pending.attachmentRefs.isEmpty
-                ? "(empty message)"
-                : pending.attachmentRefs.joined(separator: ", "))
-            : ClawdmeterMac_displaySkillInvocations(in: pending.body)
-        VStack(alignment: .trailing, spacing: 4) {
-            if !pending.attachmentRefs.isEmpty, !pending.body.isEmpty {
-                Text(pending.attachmentRefs.joined(separator: " · "))
-                    .font(TahoeFont.body(10, weight: .semibold))
-                    .foregroundStyle(t.fg3)
+        let attachments = pending.attachmentRefs.map { ClawdmeterMac_AttachmentReference(path: $0) }
+        let body = pending.body.isEmpty ? "" : ClawdmeterMac_displaySkillInvocations(in: pending.body)
+        let shouldShowEmptyLabel = attachments.isEmpty && body.isEmpty
+        VStack(alignment: .leading, spacing: attachments.isEmpty || body.isEmpty ? 0 : 8) {
+            if !attachments.isEmpty {
+                ClawdmeterMac_AttachmentReferenceStrip(attachments: attachments)
             }
-            Text(body)
-                .font(TahoeFont.body(13))
-                .foregroundStyle(t.fg)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: 520, alignment: .trailing)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(
-                    bubbleFill(pending),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(
-                            bubbleStroke(pending),
-                            style: StrokeStyle(
-                                lineWidth: pending.state == .failed ? 1.25 : 0.75,
-                                dash: pending.state == .failed ? [] : [4, 3]
-                            )
-                        )
-                )
-                .opacity(pending.state == .failed ? 1.0 : 0.65)
-                .accessibilityLabel(accessibilityLabel(pending))
+            if !body.isEmpty || shouldShowEmptyLabel {
+                Text(shouldShowEmptyLabel ? "(empty message)" : body)
+                    .font(TahoeFont.body(13))
+                    .foregroundStyle(t.fg)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxWidth: 520, alignment: .trailing)
+        .background(
+            bubbleFill(pending),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(
+                    bubbleStroke(pending),
+                    style: StrokeStyle(
+                        lineWidth: pending.state == .failed ? 1.25 : 0.75,
+                        dash: pending.state == .failed ? [] : [4, 3]
+                    )
+                )
+        )
+        .opacity(pending.state == .failed ? 1.0 : 0.65)
+        .accessibilityLabel(accessibilityLabel(pending))
     }
 
     @ViewBuilder
@@ -1906,10 +1904,12 @@ private struct PendingMessageStrip: View {
 
     private func accessibilityLabel(_ pending: SessionChatStore.PendingMessage) -> String {
         let body = ClawdmeterMac_displaySkillInvocations(in: pending.body)
+        let attachmentSummary = pending.attachmentRefs.isEmpty ? "" : "Attachments: \(pending.attachmentRefs.joined(separator: ", ")). "
+        let message = body.isEmpty ? attachmentSummary : attachmentSummary + body
         switch pending.state {
-        case .sending:        return "Sending message: \(body)"
-        case .queuedOffline:  return "Queued offline: \(body)"
-        case .failed:         return "Failed to send: \(body). \(pending.errorDescription ?? "")"
+        case .sending:        return "Sending message: \(message)"
+        case .queuedOffline:  return "Queued offline: \(message)"
+        case .failed:         return "Failed to send: \(message). \(pending.errorDescription ?? "")"
         }
     }
 }

@@ -73,4 +73,38 @@ final class ChatItemRowSubtitleTests: XCTestCase {
             "Start Skill: Plan CEO Review now"
         )
     }
+
+    func test_attachmentDisplay_extractsLeadingComposerRefs() {
+        let parts = ClawdmeterMac_attachmentDisplayParts(in: """
+        @/tmp/a.png
+        @/repo/SessionsView.swift
+
+        please inspect these
+        """)
+
+        XCTAssertEqual(parts.attachments.map(\.path), ["/tmp/a.png", "/repo/SessionsView.swift"])
+        XCTAssertEqual(parts.body, "please inspect these")
+    }
+
+    func test_attachmentDisplay_leavesInlineRefsInBody() {
+        let body = "please inspect @/tmp/a.png before changing this"
+
+        let parts = ClawdmeterMac_attachmentDisplayParts(in: body)
+
+        XCTAssertTrue(parts.attachments.isEmpty)
+        XCTAssertEqual(parts.body, body)
+    }
+
+    func test_attachmentDisplayLabel_usesTypeForGeneratedNames() {
+        let path = "/repo/.clawdmeter-attachments/session/C173C889-3F93-402D-B687-D868CD54041D.png"
+
+        XCTAssertEqual(ClawdmeterMac_attachmentDisplayLabel(for: path), "PNG")
+    }
+
+    func test_attachmentDisplayLabel_usesBasenameForNamedFiles() {
+        XCTAssertEqual(
+            ClawdmeterMac_attachmentDisplayLabel(for: "/repo/apple/ClawdmeterMac/SessionsView.swift"),
+            "SessionsView.swift"
+        )
+    }
 }

@@ -441,17 +441,26 @@ struct ChatItemRowContent: View {
     }
 
     private func userBubble(_ msg: SessionChatStore.ChatMessage) -> some View {
-        HStack {
+        let attachmentDisplay = ClawdmeterMac_attachmentDisplayParts(in: msg.body)
+        let visibleBody = ClawdmeterMac_displaySkillInvocations(in: attachmentDisplay.body)
+        return HStack {
             Spacer(minLength: 64)
             VStack(alignment: .trailing, spacing: 4) {
                 TahoeGlass(radius: 8, tone: .raised) {
-                    Text(ClawdmeterMac_displaySkillInvocations(in: msg.body))
-                        .font(TahoeFont.body(bodyFontSize))
-                        .foregroundStyle(t.fg)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: visibleBody.isEmpty || attachmentDisplay.attachments.isEmpty ? 0 : 8) {
+                        if !attachmentDisplay.attachments.isEmpty {
+                            ClawdmeterMac_AttachmentReferenceStrip(attachments: attachmentDisplay.attachments)
+                        }
+                        if !visibleBody.isEmpty {
+                            Text(visibleBody)
+                                .font(TahoeFont.body(bodyFontSize))
+                                .foregroundStyle(t.fg)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: 640, alignment: .trailing)
                 .messageHoverCopy(
@@ -459,7 +468,7 @@ struct ChatItemRowContent: View {
                     onCopy: actions.onCopy,
                     style: .userBubble
                 )
-                bodyArtifactStripIfAny(body: msg.body, alignment: .trailing)
+                bodyArtifactStripIfAny(body: attachmentDisplay.body, alignment: .trailing)
             }
         }
     }
@@ -643,10 +652,8 @@ struct ChatItemRowContent: View {
                 }
             )) {
             HStack(spacing: 7) {
-                Image(systemName: TranscriptArtifactClassifier.systemImageName(forPath: path))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(t.accent)
-                Text((path as NSString).lastPathComponent.isEmpty ? path : (path as NSString).lastPathComponent)
+                ClawdmeterMac_FileTypeIcon(path: path, size: 13)
+                Text(ClawdmeterMac_attachmentDisplayLabel(for: path))
                     .font(TahoeFont.body(11.5, weight: .semibold))
                     .foregroundStyle(t.fg2)
                     .lineLimit(1)
@@ -948,6 +955,145 @@ struct ChatItemRowContent: View {
     }
 
     private var terraCotta: Color { SessionsV2Theme.accent }
+}
+
+// MARK: - Attachment reference display
+
+struct ClawdmeterMac_AttachmentDisplayParts: Equatable {
+    let attachments: [ClawdmeterMac_AttachmentReference]
+    let body: String
+}
+
+struct ClawdmeterMac_AttachmentReference: Identifiable, Equatable, Hashable {
+    let path: String
+
+    var id: String { path }
+    var label: String { ClawdmeterMac_attachmentDisplayLabel(for: path) }
+    var helpText: String { path }
+}
+
+func ClawdmeterMac_attachmentDisplayParts(in text: String) -> ClawdmeterMac_AttachmentDisplayParts {
+    let lines = text.components(separatedBy: .newlines)
+    var attachmentPaths: [String] = []
+    var bodyStartIndex = 0
+
+    while bodyStartIndex < lines.count {
+        let line = lines[bodyStartIndex]
+        if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            if attachmentPaths.isEmpty {
+                break
+            }
+            bodyStartIndex += 1
+            continue
+        }
+
+        guard let path = ClawdmeterMac_leadingAttachmentPath(in: line) else {
+            break
+        }
+        attachmentPaths.append(path)
+        bodyStartIndex += 1
+    }
+
+    guard !attachmentPaths.isEmpty else {
+        return ClawdmeterMac_AttachmentDisplayParts(attachments: [], body: text)
+    }
+
+    let body = lines
+        .dropFirst(bodyStartIndex)
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    return ClawdmeterMac_AttachmentDisplayParts(
+        attachments: attachmentPaths.map { ClawdmeterMac_AttachmentReference(path: $0) },
+        body: body
+    )
+}
+
+func ClawdmeterMac_attachmentDisplayLabel(for path: String) -> String {
+    let basename = (path as NSString).lastPathComponent
+    let ext = (path as NSString).pathExtension.uppercased()
+    let fileType = ext.isEmpty ? "FILE" : ext
+
+    guard !basename.isEmpty else {
+        return fileType
+    }
+
+    if ClawdmeterMac_isGeneratedAttachmentName(basename) {
+        return fileType
+    }
+
+    return basename
+}
+
+private func ClawdmeterMac_leadingAttachmentPath(in line: String) -> String? {
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    guard trimmed.hasPrefix("@") else { return nil }
+
+    let rawPath = String(trimmed.dropFirst())
+    guard !rawPath.isEmpty,
+          rawPath.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+          !(rawPath as NSString).pathExtension.isEmpty
+    else {
+        return nil
+    }
+    return rawPath
+}
+
+private func ClawdmeterMac_isGeneratedAttachmentName(_ basename: String) -> Bool {
+    let stem = (basename as NSString).deletingPathExtension
+    return UUID(uuidString: stem) != nil
+}
+
+struct ClawdmeterMac_AttachmentReferenceStrip: View {
+    let attachments: [ClawdmeterMac_AttachmentReference]
+
+    var body: some View {
+        if !attachments.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(attachments) { attachment in
+                    ClawdmeterMac_AttachmentReferenceCapsule(attachment: attachment)
+                }
+            }
+        }
+    }
+}
+
+private struct ClawdmeterMac_AttachmentReferenceCapsule: View {
+    @Environment(\.tahoe) private var t
+    let attachment: ClawdmeterMac_AttachmentReference
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ClawdmeterMac_FileTypeIcon(path: attachment.path, size: 14)
+            Text(attachment.label)
+                .font(TahoeFont.body(11.5, weight: .semibold))
+                .foregroundStyle(t.fg2)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(t.dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05), in: Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).stroke(t.hairline, lineWidth: 0.7))
+        .help(attachment.helpText)
+        .accessibilityLabel("Attachment \(attachment.label)")
+    }
+}
+
+struct ClawdmeterMac_FileTypeIcon: View {
+    @Environment(\.tahoe) private var t
+    let path: String
+    var size: CGFloat
+
+    var body: some View {
+        if TechStackIconCatalog.assetName(forPath: path) != nil {
+            TechStackIconView(path: path, size: size)
+        } else {
+            Image(systemName: TranscriptArtifactClassifier.systemImageName(forPath: path))
+                .font(.system(size: size * 0.82, weight: .semibold))
+                .foregroundStyle(t.accent)
+                .frame(width: size, height: size)
+        }
+    }
 }
 
 // MARK: - Path-link strip shim

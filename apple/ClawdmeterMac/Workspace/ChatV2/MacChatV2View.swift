@@ -1675,20 +1675,29 @@ private struct MessageRow: View {
         case .message(let message):
             switch message.kind {
             case .userText:
+                let attachmentDisplay = ClawdmeterMac_attachmentDisplayParts(in: message.body)
+                let visibleBody = ClawdmeterMac_displaySkillInvocations(in: attachmentDisplay.body)
                 HStack {
                     Spacer(minLength: 40)
-                    Text(ClawdmeterMac_displaySkillInvocations(in: message.body))
-                        .font(TahoeFont.body(12.5))
-                        .foregroundStyle(t.fg)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(t.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
-                        .textSelection(.enabled)
-                        .messageHoverCopy(
-                            text: message.body,
-                            onCopy: copyMessageBody,
-                            style: .userBubble
-                        )
+                    VStack(alignment: .leading, spacing: visibleBody.isEmpty || attachmentDisplay.attachments.isEmpty ? 0 : 8) {
+                        if !attachmentDisplay.attachments.isEmpty {
+                            ClawdmeterMac_AttachmentReferenceStrip(attachments: attachmentDisplay.attachments)
+                        }
+                        if !visibleBody.isEmpty {
+                            Text(visibleBody)
+                                .font(TahoeFont.body(12.5))
+                                .foregroundStyle(t.fg)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(t.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
+                    .textSelection(.enabled)
+                    .messageHoverCopy(
+                        text: message.body,
+                        onCopy: copyMessageBody,
+                        style: .userBubble
+                    )
                 }
                 .contextMenu { messageCopyMenu(message) }
             case .assistantText:
