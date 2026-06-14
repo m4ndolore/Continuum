@@ -411,15 +411,20 @@ private struct PoppedChatThread: View {
     }
 
     var body: some View {
+        let messages = messagesSlice.messages
+        let lastMessage = messages.last
         let projection = projectionCache.value(
             for: TranscriptProjectionCacheKey(
                 updateCounter: messagesSlice.updateCounter,
-                mode: .latestAnswerOnly
+                mode: .latestAnswerOnly,
+                messageCount: messages.count,
+                lastMessageId: lastMessage?.id,
+                lastMessageBodyLength: lastMessage?.body.count ?? 0
             )
         ) {
             TranscriptTurnProjector.project(
                 items: messagesSlice.items,
-                messages: messagesSlice.messages,
+                messages: messages,
                 mode: .latestAnswerOnly
             )
         }

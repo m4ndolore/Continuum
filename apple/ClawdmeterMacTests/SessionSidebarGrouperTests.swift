@@ -181,6 +181,39 @@ final class SessionSidebarGrouperTests: XCTestCase {
         XCTAssertFalse(store.hasOlderHistory)
     }
 
+    @MainActor
+    func test_sessionChatStoreRolloverKeepsVisibleTranscriptWhileNewFileLoads() async throws {
+        let firstURL = try makeTempJSONL(lines: [
+            Self.jsonLine(index: 0),
+            Self.jsonLine(index: 1),
+        ])
+        let secondURL = try makeTempJSONL(lines: [
+            Self.jsonLine(index: 0),
+            Self.jsonLine(index: 1),
+            Self.jsonLine(index: 2),
+        ])
+        let store = SessionChatStore(sessionId: UUID(), sessionFileURL: firstURL)
+        store.start()
+        defer { store.stop() }
+
+        for _ in 0..<80 where store.messagesSlice.messages.count < 2 {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(store.messagesSlice.messages.map(\.body), ["message 0", "message 1"])
+
+        store.switchTailedFile(to: secondURL)
+
+        XCTAssertFalse(
+            store.messagesSlice.messages.isEmpty,
+            "Rolling to a replacement JSONL must not clear the visible transcript before the new file backfill commits."
+        )
+
+        for _ in 0..<80 where store.messagesSlice.messages.last?.body != "message 2" {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        XCTAssertEqual(store.messagesSlice.messages.map(\.body), ["message 0", "message 1", "message 2"])
+    }
+
     func test_transcriptLoaderExplicitPaginationSearchesPastRecentFiveThousandMessages() throws {
         let lines = (0..<5_600).map(Self.jsonLine(index:))
         let url = try makeTempJSONL(lines: lines)

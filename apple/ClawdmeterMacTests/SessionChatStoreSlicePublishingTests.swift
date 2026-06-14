@@ -93,8 +93,8 @@ final class SessionChatStoreSlicePublishingTests: XCTestCase {
             self?.store.messagesSlice.messages.count == 1
         })
 
-        XCTAssertGreaterThanOrEqual(messagesFires, 1,
-            "messagesSlice MUST fire when a new message appends — that's the transcript invalidation surface")
+        XCTAssertEqual(messagesFires, 1,
+            "messagesSlice MUST fire exactly once for a snapshot commit; per-field publishes make the transcript render against partial state and can blank during scroll.")
         XCTAssertEqual(composerFires, 0,
             "composerSlice MUST NOT fire on a user-text append: no token delta, no modelHint change. Pre-A5 the fat snapshot publish invalidated every observer; A5 routes the composer's token meter to the composerSlice which is equality-guarded.")
     }

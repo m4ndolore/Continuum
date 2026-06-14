@@ -1394,10 +1394,31 @@ private struct TranscriptScroll: View {
     }
 
     private var transcriptProjection: TranscriptProjection {
-        projectionCache.value(
+        let messageCount = items.reduce(0) { count, item in
+            switch item {
+            case .message:
+                return count + 1
+            case .toolRun(_, let pairs):
+                return count + pairs.reduce(0) { pairCount, pair in
+                    pairCount + 1 + (pair.result == nil ? 0 : 1)
+                }
+            }
+        }
+        let lastMessage = items.last.flatMap { item -> ChatMessage? in
+            switch item {
+            case .message(let message):
+                return message
+            case .toolRun(_, let pairs):
+                return pairs.last?.result ?? pairs.last?.call
+            }
+        }
+        return projectionCache.value(
             for: TranscriptProjectionCacheKey(
                 updateCounter: updateCounter,
-                mode: .latestAnswerOnly
+                mode: .latestAnswerOnly,
+                messageCount: messageCount,
+                lastMessageId: lastMessage?.id,
+                lastMessageBodyLength: lastMessage?.body.count ?? 0
             )
         ) {
             TranscriptTurnProjector.project(items: items, mode: .latestAnswerOnly)

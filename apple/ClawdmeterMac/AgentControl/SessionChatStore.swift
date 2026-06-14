@@ -41,16 +41,13 @@ let chatPerfLog = OSLog(subsystem: "com.clawdmeter.mac", category: "Performance"
 ///
 /// **Why the slices are NOT migrated**: `ChatMessagesSlice`,
 /// `ChatLiveStatusSlice`, and `ChatComposerSlice` (declared below)
-/// remain `@MainActor ObservableObject` with equality-guarded
-/// `@Published` setters. The per-concern slicing is the actual
-/// runtime perf win (no-op writes already short-circuit
-/// `objectWillChange`), and the existing
+/// remain `@MainActor ObservableObject` Combine bridges. The per-concern
+/// slicing is the actual runtime perf win: no-op writes short-circuit
+/// `objectWillChange`, and the transcript/composer slices batch related
+/// field assignments behind one manual publish. The existing
 /// `SessionChatStoreSlicePublishingTests` measure invalidation via
-/// `objectWillChange.sink {}` (the Combine API). Migrating the
-/// slices would force a test rewrite while delivering no
-/// invalidation-count delta — `@Observable`'s keypath tracking
-/// catches the same set as the equality-guarded `@Published` setters
-/// because every slice consumer binds to a single field group.
+/// `objectWillChange.sink {}` (the Combine API), so migrating the slices
+/// would force a test rewrite while delivering no invalidation-count delta.
 @MainActor
 @Observable
 public final class SessionChatStore {
@@ -741,14 +738,11 @@ public final class SessionChatStore {
         guard newURL != sessionFileURL else { return }
         chatLogger.info("Switching tailed file for session \(self.sessionId.uuidString, privacy: .public): \(self.sessionFileURL.lastPathComponent, privacy: .public) → \(newURL.lastPathComponent, privacy: .public)")
         // Stop the current tail + cancel in-flight ingest tasks, then
-        // re-aim and re-start. start() swaps in a fresh staging actor, so the new
-        // snapshot starts empty and gets repopulated from the new file.
-        // For Codex CLI this is correct because each rotated rollout
-        // contains the full conversation history (the CLI passes the
-        // previous threadId on resume), so no entries are lost in the
-        // user-visible chat thread. If we ever wire this for an agent
-        // that doesn't carry forward history per file (e.g. a future
-        // Claude rotation path), revisit whether to preserve staging.
+        // re-aim and re-start. The visible snapshot is deliberately
+        // preserved until the new file's recent tail has parsed; Codex
+        // rollout rotation can happen mid-turn, and clearing the slice first
+        // creates a blank transcript frame before the replacement file catches
+        // up.
         tail?.stop()
         tail = nil
         ingestTailTask?.cancel()
@@ -761,7 +755,7 @@ public final class SessionChatStore {
         sessionFileURL = newURL
         commitTask?.cancel()
         commitTask = nil
-        start()
+        start(preservingVisibleSnapshot: true)
     }
 
     public init(sessionId: UUID, sessionFileURL: URL) {
@@ -786,12 +780,14 @@ public final class SessionChatStore {
         self.mirroredMessages = SDKChatTranscriptMirror.readAll(sessionId: sessionId)
     }
 
-    public func start() {
+    public func start(preservingVisibleSnapshot: Bool = false) {
         // sdkOnly stores have no `tail`, so the original `tail == nil`
         // guard would let start() be called repeatedly. Use the commit
         // task as the canonical "already started" signal — it's set in
         // both modes.
         guard commitTask == nil else { return }
+        let preserveVisibleSnapshot = preservingVisibleSnapshot
+            && (!snapshot.items.isEmpty || !messagesSlice.items.isEmpty)
         parseGeneration &+= 1
         let generation = parseGeneration
         let signpostID = OSSignpostID(log: chatPerfLog, object: self)
@@ -800,21 +796,27 @@ public final class SessionChatStore {
                     "session=%{public}@", self.sessionId.uuidString)
         startSignpostID = signpostID
         chatLogger.info("Starting chat store for session \(self.sessionId.uuidString, privacy: .public) at \(self.sessionFileURL.path, privacy: .public)")
-        snapshot = .empty
-        // C2 — broadcast the reset to Combine subscribers
-        // (ChatStreamWebSocketChannel coalesces these via debounce, so
-        // an empty + an immediate first commit collapse into one wire
-        // frame).
-        snapshotSubject.send(.empty)
+        if !preserveVisibleSnapshot {
+            snapshot = .empty
+            // C2 — broadcast the reset to Combine subscribers
+            // (ChatStreamWebSocketChannel coalesces these via debounce, so
+            // an empty + an immediate first commit collapse into one wire
+            // frame).
+            snapshotSubject.send(.empty)
+        }
         isLoading = true
-        hasOlderHistory = false
-        // A5 — keep the per-concern slices in lockstep with the fat
-        // snapshot reset. New session = blank slices; views observing
-        // slices should see them clear immediately, not at the next
-        // staging commit (which can be 16 ms+ away).
-        messagesSlice.reset()
-        liveStatusSlice.reset(isLoading: true)
-        composerSlice.reset()
+        if preserveVisibleSnapshot {
+            liveStatusSlice.setIsLoading(true)
+        } else {
+            hasOlderHistory = false
+            // A5 — keep the per-concern slices in lockstep with the fat
+            // snapshot reset. New session = blank slices; views observing
+            // slices should see them clear immediately, not at the next
+            // staging commit (which can be 16 ms+ away).
+            messagesSlice.reset()
+            liveStatusSlice.reset(isLoading: true)
+            composerSlice.reset()
+        }
 
         // A fresh actor is cheaper and safer than an async reset. It makes
         // session open deterministic: no stale actor task can clear the
@@ -1414,60 +1416,64 @@ public final class SessionChatStore {
 /// Messages slice — items, planSteps, sources, artifacts, codexTodos.
 /// Invalidates on every staging commit that mutates the transcript.
 @MainActor
-public final class ChatMessagesSlice: ObservableObject {
-    @Published public private(set) var items: [ChatItem] = []
-    @Published public private(set) var messages: [ChatMessage] = []
-    @Published public private(set) var planSteps: [PlanStep] = []
-    @Published public private(set) var sourceEntries: [SourceEntry] = []
-    @Published public private(set) var artifactEntries: [ArtifactEntry] = []
-    @Published public private(set) var codexTodos: [CodexTodoItem] = []
-    /// Monotonic counter from the staging snapshot. Mirrors
-    /// `ChatSnapshot.updateCounter` so views with `.onChange(of: ...)`
-    /// can still react to "any commit landed" without binding to the
-    /// fat snapshot. Equality-guarded like every other field.
-    @Published public private(set) var updateCounter: UInt64 = 0
+public final class ChatMessagesSlice: @preconcurrency ObservableObject {
+    public let objectWillChange = ObservableObjectPublisher()
+
+    public private(set) var items: [ChatItem] = []
+    public private(set) var messages: [ChatMessage] = []
+    public private(set) var planSteps: [PlanStep] = []
+    public private(set) var sourceEntries: [SourceEntry] = []
+    public private(set) var artifactEntries: [ArtifactEntry] = []
+    public private(set) var codexTodos: [CodexTodoItem] = []
+    /// Monotonic counter from the latest transcript-affecting staging
+    /// snapshot. Status-only commits deliberately do not bump this slice,
+    /// so scroll/projection observers don't re-render for turn-state churn.
+    public private(set) var updateCounter: UInt64 = 0
 
     public init() {}
 
     /// Pull all relevant fields out of the latest committed
-    /// `ChatSnapshot`. Each `@Published` write is guarded by an
-    /// equality check, so no-op fields don't fire
-    /// `objectWillChange`. Cheap to call on every commit tick.
+    /// `ChatSnapshot`. All fields publish as one atomic batch so the
+    /// transcript never renders against a half-updated items/messages pair.
+    /// Cheap to call on every commit tick.
     func update(from snapshot: SessionChatStore.ChatSnapshot) {
-        if items != snapshot.items {
-            items = snapshot.items
-        }
-        if messages != snapshot.messages {
-            messages = snapshot.messages
-        }
-        if planSteps != snapshot.planSteps {
-            planSteps = snapshot.planSteps
-        }
-        if sourceEntries != snapshot.sourceEntries {
-            sourceEntries = snapshot.sourceEntries
-        }
-        if artifactEntries != snapshot.artifactEntries {
-            artifactEntries = snapshot.artifactEntries
-        }
-        if codexTodos != snapshot.codexTodos {
-            codexTodos = snapshot.codexTodos
-        }
-        if updateCounter != snapshot.updateCounter {
-            updateCounter = snapshot.updateCounter
-        }
+        let changed = items != snapshot.items
+            || messages != snapshot.messages
+            || planSteps != snapshot.planSteps
+            || sourceEntries != snapshot.sourceEntries
+            || artifactEntries != snapshot.artifactEntries
+            || codexTodos != snapshot.codexTodos
+        guard changed else { return }
+        objectWillChange.send()
+        items = snapshot.items
+        messages = snapshot.messages
+        planSteps = snapshot.planSteps
+        sourceEntries = snapshot.sourceEntries
+        artifactEntries = snapshot.artifactEntries
+        codexTodos = snapshot.codexTodos
+        updateCounter = snapshot.updateCounter
     }
 
     /// Reset to empty. Called on `SessionChatStore.start()` so a
     /// fresh session paints empty immediately rather than at the next
     /// staging commit.
     func reset() {
-        if !items.isEmpty { items = [] }
-        if !messages.isEmpty { messages = [] }
-        if !planSteps.isEmpty { planSteps = [] }
-        if !sourceEntries.isEmpty { sourceEntries = [] }
-        if !artifactEntries.isEmpty { artifactEntries = [] }
-        if !codexTodos.isEmpty { codexTodos = [] }
-        if updateCounter != 0 { updateCounter = 0 }
+        let changed = !items.isEmpty
+            || !messages.isEmpty
+            || !planSteps.isEmpty
+            || !sourceEntries.isEmpty
+            || !artifactEntries.isEmpty
+            || !codexTodos.isEmpty
+            || updateCounter != 0
+        guard changed else { return }
+        objectWillChange.send()
+        items = []
+        messages = []
+        planSteps = []
+        sourceEntries = []
+        artifactEntries = []
+        codexTodos = []
+        updateCounter = 0
     }
 }
 
@@ -1537,16 +1543,18 @@ public final class ChatLiveStatusSlice: ObservableObject {
 /// Invalidates ONLY when an assistant turn lands new usage deltas;
 /// tool results and user-text appends do not bump this slice.
 @MainActor
-public final class ChatComposerSlice: ObservableObject {
-    @Published public private(set) var modelHint: String?
-    @Published public private(set) var totalInputTokens: Int = 0
-    @Published public private(set) var totalOutputTokens: Int = 0
-    @Published public private(set) var totalCacheCreationTokens: Int = 0
-    @Published public private(set) var totalCacheReadTokens: Int = 0
-    @Published public private(set) var lastInputTokens: Int = 0
-    @Published public private(set) var lastOutputTokens: Int = 0
-    @Published public private(set) var lastCacheCreationTokens: Int = 0
-    @Published public private(set) var lastCacheReadTokens: Int = 0
+public final class ChatComposerSlice: @preconcurrency ObservableObject {
+    public let objectWillChange = ObservableObjectPublisher()
+
+    public private(set) var modelHint: String?
+    public private(set) var totalInputTokens: Int = 0
+    public private(set) var totalOutputTokens: Int = 0
+    public private(set) var totalCacheCreationTokens: Int = 0
+    public private(set) var totalCacheReadTokens: Int = 0
+    public private(set) var lastInputTokens: Int = 0
+    public private(set) var lastOutputTokens: Int = 0
+    public private(set) var lastCacheCreationTokens: Int = 0
+    public private(set) var lastCacheReadTokens: Int = 0
 
     public init() {}
 
@@ -1566,45 +1574,49 @@ public final class ChatComposerSlice: ObservableObject {
     }
 
     func update(from snapshot: SessionChatStore.ChatSnapshot) {
-        if modelHint != snapshot.modelHint {
-            modelHint = snapshot.modelHint
-        }
-        if totalInputTokens != snapshot.totalInputTokens {
-            totalInputTokens = snapshot.totalInputTokens
-        }
-        if totalOutputTokens != snapshot.totalOutputTokens {
-            totalOutputTokens = snapshot.totalOutputTokens
-        }
-        if totalCacheCreationTokens != snapshot.totalCacheCreationTokens {
-            totalCacheCreationTokens = snapshot.totalCacheCreationTokens
-        }
-        if totalCacheReadTokens != snapshot.totalCacheReadTokens {
-            totalCacheReadTokens = snapshot.totalCacheReadTokens
-        }
-        if lastInputTokens != snapshot.lastInputTokens {
-            lastInputTokens = snapshot.lastInputTokens
-        }
-        if lastOutputTokens != snapshot.lastOutputTokens {
-            lastOutputTokens = snapshot.lastOutputTokens
-        }
-        if lastCacheCreationTokens != snapshot.lastCacheCreationTokens {
-            lastCacheCreationTokens = snapshot.lastCacheCreationTokens
-        }
-        if lastCacheReadTokens != snapshot.lastCacheReadTokens {
-            lastCacheReadTokens = snapshot.lastCacheReadTokens
-        }
+        let changed = modelHint != snapshot.modelHint
+            || totalInputTokens != snapshot.totalInputTokens
+            || totalOutputTokens != snapshot.totalOutputTokens
+            || totalCacheCreationTokens != snapshot.totalCacheCreationTokens
+            || totalCacheReadTokens != snapshot.totalCacheReadTokens
+            || lastInputTokens != snapshot.lastInputTokens
+            || lastOutputTokens != snapshot.lastOutputTokens
+            || lastCacheCreationTokens != snapshot.lastCacheCreationTokens
+            || lastCacheReadTokens != snapshot.lastCacheReadTokens
+        guard changed else { return }
+        objectWillChange.send()
+        modelHint = snapshot.modelHint
+        totalInputTokens = snapshot.totalInputTokens
+        totalOutputTokens = snapshot.totalOutputTokens
+        totalCacheCreationTokens = snapshot.totalCacheCreationTokens
+        totalCacheReadTokens = snapshot.totalCacheReadTokens
+        lastInputTokens = snapshot.lastInputTokens
+        lastOutputTokens = snapshot.lastOutputTokens
+        lastCacheCreationTokens = snapshot.lastCacheCreationTokens
+        lastCacheReadTokens = snapshot.lastCacheReadTokens
     }
 
     func reset() {
-        if modelHint != nil { modelHint = nil }
-        if totalInputTokens != 0 { totalInputTokens = 0 }
-        if totalOutputTokens != 0 { totalOutputTokens = 0 }
-        if totalCacheCreationTokens != 0 { totalCacheCreationTokens = 0 }
-        if totalCacheReadTokens != 0 { totalCacheReadTokens = 0 }
-        if lastInputTokens != 0 { lastInputTokens = 0 }
-        if lastOutputTokens != 0 { lastOutputTokens = 0 }
-        if lastCacheCreationTokens != 0 { lastCacheCreationTokens = 0 }
-        if lastCacheReadTokens != 0 { lastCacheReadTokens = 0 }
+        let changed = modelHint != nil
+            || totalInputTokens != 0
+            || totalOutputTokens != 0
+            || totalCacheCreationTokens != 0
+            || totalCacheReadTokens != 0
+            || lastInputTokens != 0
+            || lastOutputTokens != 0
+            || lastCacheCreationTokens != 0
+            || lastCacheReadTokens != 0
+        guard changed else { return }
+        objectWillChange.send()
+        modelHint = nil
+        totalInputTokens = 0
+        totalOutputTokens = 0
+        totalCacheCreationTokens = 0
+        totalCacheReadTokens = 0
+        lastInputTokens = 0
+        lastOutputTokens = 0
+        lastCacheCreationTokens = 0
+        lastCacheReadTokens = 0
     }
 }
 

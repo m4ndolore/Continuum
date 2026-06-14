@@ -38,10 +38,22 @@ public struct TranscriptProjection: Hashable, Sendable {
 public struct TranscriptProjectionCacheKey: Equatable, Sendable {
     public let updateCounter: UInt64
     public let mode: TranscriptCollapseMode
+    public let messageCount: Int
+    public let lastMessageId: String?
+    public let lastMessageBodyLength: Int
 
-    public init(updateCounter: UInt64, mode: TranscriptCollapseMode) {
+    public init(
+        updateCounter: UInt64,
+        mode: TranscriptCollapseMode,
+        messageCount: Int = 0,
+        lastMessageId: String? = nil,
+        lastMessageBodyLength: Int = 0
+    ) {
         self.updateCounter = updateCounter
         self.mode = mode
+        self.messageCount = messageCount
+        self.lastMessageId = lastMessageId
+        self.lastMessageBodyLength = lastMessageBodyLength
     }
 }
 
