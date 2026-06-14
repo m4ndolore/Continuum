@@ -229,9 +229,7 @@ struct NewSessionMacSheet: View {
     }
 
     private func startSession() async {
-        isSpawning = true
         errorMessage = nil
-        defer { isSpawning = false }
         // Persist the per-repo setup script BEFORE spawning so this session
         // (and future quick "+" spawns in this repo) pick it up via
         // RepoSetupScriptStore inside WorktreeManager.provision.
@@ -244,55 +242,61 @@ struct NewSessionMacSheet: View {
             errorMessage = "Enable a provider in Settings → Providers."
             return
         }
+        guard agent != .unknown else {
+            // X3: unreachable from the picker (allCases excludes .unknown)
+            errorMessage = "Unknown agent kind — relaunch to refresh."
+            return
+        }
         // Seed effort from ComposerStore.ChipDefaults while model comes from
         // this sheet's picker. Cursor models are the live account-visible
         // probe result with Cursor default / Auto as the fallback.
         let defaults = launcher.chipDefaults(for: agent)
         let selectedModel = selectedModelId ?? launcher.defaultModelId(for: agent)
-        switch agent {
-        case .unknown:
-            // X3: unreachable from the picker (allCases excludes .unknown)
-            errorMessage = "Unknown agent kind — relaunch to refresh."
-            return
-        default:
-            break
-        }
-        do {
-            if let client = AppDelegate.runtime?.loopbackClient,
-               client.supportsExecutionHosts,
-               let targetId = selectedHostId,
-               targetId != localExecutionHostId {
-                let session = await client.createSession(NewSessionRequest(
-                    repoKey: repoPath,
-                    agent: agent,
-                    model: selectedModel,
-                    planMode: agent == .cursor ? false : planMode,
-                    goal: goal.isEmpty ? nil : goal,
-                    useWorktree: true,
-                    effort: supportsEffort(modelId: selectedModel) ? defaults.effort : nil,
-                    targetHostId: targetId
-                ))
-                guard let session else {
-                    errorMessage = client.lastError ?? "Remote spawn failed."
-                    return
-                }
-                model.openSessionId = session.id
-                dismiss()
+        let resolvedEffort = supportsEffort(modelId: selectedModel) ? defaults.effort : nil
+        let resolvedPlanMode = agent == .cursor ? false : planMode
+
+        // Remote execution host: there's no local worktree to provision
+        // optimistically, so keep the await-then-dismiss path — the remote
+        // daemon owns that spawn end-to-end.
+        if let client = AppDelegate.runtime?.loopbackClient,
+           client.supportsExecutionHosts,
+           let targetId = selectedHostId,
+           targetId != localExecutionHostId {
+            isSpawning = true
+            defer { isSpawning = false }
+            let session = await client.createSession(NewSessionRequest(
+                repoKey: repoPath,
+                agent: agent,
+                model: selectedModel,
+                planMode: resolvedPlanMode,
+                goal: goal.isEmpty ? nil : goal,
+                useWorktree: true,
+                effort: resolvedEffort,
+                targetHostId: targetId
+            ))
+            guard let session else {
+                errorMessage = client.lastError ?? "Remote spawn failed."
                 return
             }
-            _ = try await model.spawnSession(
-                repoPath: repoPath,
-                agent: agent,
-                planMode: agent == .cursor ? false : planMode,
-                goal: goal.isEmpty ? nil : goal,
-                mode: .worktree,
-                model: selectedModel,
-                effort: supportsEffort(modelId: selectedModel) ? defaults.effort : nil
-            )
+            model.openSessionId = session.id
             dismiss()
-        } catch {
-            errorMessage = SessionsModel.humanize(spawnError: error)
+            return
         }
+
+        // Local spawn: dismiss the sheet instantly and provision in the
+        // background behind the same ProvisioningProgress trail the Codex "+"
+        // quick-spawn uses. A Claude session from the explicit picker now feels
+        // sub-250ms instead of blocking the sheet ~10s on worktree + attach.
+        // Spawn failures surface as a transient toast, never by re-opening here.
+        model.optimisticSpawnFromSheet(
+            repoKey: repoPath,
+            agent: agent,
+            modelId: selectedModel,
+            effort: resolvedEffort,
+            planMode: resolvedPlanMode,
+            goal: goal.isEmpty ? nil : goal
+        )
+        dismiss()
     }
 
     // (former spawn-error-only humanizer removed — startSession() now routes
@@ -855,18 +859,83 @@ public final class SessionsModel: ObservableObject {
         }
     }
 
+    /// Optimistic spawn for the explicit New Session sheet. Mirrors
+    /// `quickSpawnInRepo`'s instant-row + background-provision flow (so a Claude
+    /// session from the picker feels sub-250ms instead of blocking the sheet
+    /// ~10s), but honors the sheet's chosen agent / model / effort / plan-mode /
+    /// goal instead of the fixed Codex "+" defaults. The caller dismisses the
+    /// sheet the instant this returns; worktree provisioning + agent attach run
+    /// in the background and drive the same `ProvisioningProgress` trail.
+    /// Failures surface as a transient toast, never by re-opening the sheet.
+    public func optimisticSpawnFromSheet(
+        repoKey: String,
+        agent: AgentKind,
+        modelId: String?,
+        effort: ReasoningEffort?,
+        planMode: Bool,
+        goal: String?
+    ) {
+        let sessionId = UUID()
+        // Synchronous (same-frame) UI feedback: select the repo and stand up the
+        // provisioning row/trail before the first `await` so the sheet's
+        // dismissal hands straight to a live, animating row.
+        expandedRepoKeys.insert(repoKey)
+        selectedRepoKey = repoKey
+        selectedWorkspaceDraftTabId = nil
+        selectedWorkspaceTerminalTabId = nil
+        selectedWorkspaceDocumentTabId = nil
+        openOutsideJSONLPath = nil
+        openSessionId = nil
+        provisioningSessionIds.insert(sessionId)
+        provisioningProgress[sessionId] = ProvisioningProgress()
+        Task { @MainActor in
+            do {
+                let provisional = try await createQuickSpawnProvisionalSession(
+                    repoKey: repoKey,
+                    agent: agent,
+                    modelId: modelId,
+                    effort: effort,
+                    planMode: planMode,
+                    goal: goal,
+                    sessionId: sessionId
+                )
+                provisionAndAttachWorktree(
+                    sessionId: provisional.session.id,
+                    repoKey: repoKey,
+                    agent: agent,
+                    model: modelId ?? "",
+                    effort: effort,
+                    slug: provisional.slug,
+                    planMode: planMode,
+                    goal: goal
+                )
+            } catch {
+                NSLog("[Clawdmeter] sheet optimistic spawn create failed repo=%@: %@", repoKey, "\(error)")
+                Self.postQuickSpawnFailureToast(
+                    title: "Couldn’t start a session in \((repoKey as NSString).lastPathComponent)",
+                    detail: Self.humanize(spawnError: error)
+                )
+            }
+        }
+    }
+
     /// Create the visible optimistic row for the Code-tab repo "+" action.
     ///
     /// This is intentionally daemon-free and fast: it reserves the eventual
     /// city/worktree slug, inserts one provisional session keyed to that exact
     /// worktree, and makes that row the sole active workspace selection. The
     /// slower worktree provisioning and provider attach happen later.
+    ///
+    /// `planMode` / `goal` default to the Codex "+" behavior (plan row, no
+    /// goal); the explicit New Session sheet passes the user's choices through.
     @discardableResult
     func createQuickSpawnProvisionalSession(
         repoKey: String,
         agent: AgentKind,
-        modelId: String,
+        modelId: String?,
         effort: ReasoningEffort?,
+        planMode: Bool = true,
+        goal: String? = nil,
         sessionId: UUID = UUID()
     ) async throws -> QuickSpawnProvisionalSession {
         let city = CityNamer.shared.cityName(for: sessionId)
@@ -889,11 +958,11 @@ public final class SessionsModel: ObservableObject {
                 repoDisplayName: (repoKey as NSString).lastPathComponent,
                 agent: agent,
                 model: modelId,
-                goal: nil,
+                goal: goal,
                 worktreePath: provisionalWorktreePath,
                 tmuxWindowId: nil,
                 tmuxPaneId: nil,
-                planMode: true,
+                planMode: planMode,
                 mode: .worktree,
                 effort: effort,
                 ownsWorktree: false,
@@ -922,13 +991,19 @@ public final class SessionsModel: ObservableObject {
     /// flushes any prompt the user queued while it was setting up.
     /// All errors are non-blocking: the provisional session is torn down and a
     /// toast surfaces, never the sheet.
+    /// `planMode` / `goal` default to the Codex "+" launch behavior (code mode,
+    /// no goal); the explicit New Session sheet threads the user's choices into
+    /// the daemon attach so Claude launches in `--permission-mode plan` when the
+    /// Plan toggle is on.
     private func provisionAndAttachWorktree(
         sessionId: UUID,
         repoKey: String,
         agent: AgentKind,
         model: String,
         effort: ReasoningEffort?,
-        slug: String
+        slug: String,
+        planMode: Bool = false,
+        goal: String? = nil
     ) {
         Task { @MainActor [self] in
             var provisionedWorktree: WorktreeManager.ProvisionedWorktree?
@@ -964,7 +1039,9 @@ public final class SessionsModel: ObservableObject {
                     cwd: cwd,
                     fallbackAgent: agent,
                     fallbackModel: model,
-                    fallbackEffort: effort
+                    fallbackEffort: effort,
+                    planMode: planMode,
+                    goal: goal
                 )
                 _ = try await Self.withSpawnTimeout(30) {
                     try await sender.createSession(createReq)
@@ -1039,7 +1116,7 @@ public final class SessionsModel: ObservableObject {
                 Self.postQuickSpawnFailureToast(
                     title: provisionedWorktree == nil
                         ? "Couldn’t set up the worktree in \((repoKey as NSString).lastPathComponent)"
-                        : "Worktree created, but Codex didn’t attach",
+                        : "Worktree created, but \(agent.tahoeProvider.displayName) didn’t attach",
                     detail: Self.humanize(spawnError: error)
                 )
             }
@@ -1052,7 +1129,9 @@ public final class SessionsModel: ObservableObject {
         cwd: String,
         fallbackAgent: AgentKind,
         fallbackModel: String,
-        fallbackEffort: ReasoningEffort?
+        fallbackEffort: ReasoningEffort?,
+        planMode: Bool = false,
+        goal: String? = nil
     ) -> NewSessionRequest {
         let launchSession = registry.session(id: sessionId)
         let launchAgent: AgentKind
@@ -1074,8 +1153,8 @@ public final class SessionsModel: ObservableObject {
             repoKey: repoKey,
             agent: launchAgent,
             model: launchModel,
-            planMode: false,
-            goal: nil,
+            planMode: planMode,
+            goal: goal,
             useWorktree: true,
             effort: launchEffort,
             existingWorkspacePath: cwd,
