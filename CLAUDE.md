@@ -1381,20 +1381,3 @@ recent activity (which made a new session jump its repo to the top):
   `MenuBarExtra` and main-queue dispatch), KEEP the comment that explains
   the bug — they're surprising and a future session will revert them
   without knowing why.
-
-## Skill routing
-
-When the user's request matches an available skill, invoke it via the
-Skill tool. When in doubt, invoke the skill.
-
-- Product / scope → `/plan-ceo-review`
-- Architecture → `/plan-eng-review`
-- Design plan review → `/plan-design-review`
-- Full review pipeline → `/autoplan`
-- Bugs / errors → `/investigate`
-- Site QA → `/qa` or `/qa-only`
-- Diff review → `/review`
-- Visual polish → `/design-review`
-- Ship / PR → `/ship` or `/land-and-deploy`
-- Doc sync after ship → `/document-release`
-- Save / restore session state → `/context-save` / `/context-restore`
